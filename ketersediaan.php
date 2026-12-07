@@ -1,5 +1,9 @@
 <?php
 require_once __DIR__ . "/config/koneksi.php";
+require_once __DIR__ . '/config/pengaturan_perawatan.php';
+
+
+$infoPerawatan = getInfoPerawatanPelanggan($conn);
 
 date_default_timezone_set('Asia/Jakarta');
 $conn->query("SET time_zone = '+07:00'");
@@ -130,6 +134,8 @@ $navActive = 'ketersediaan';
 $navBase   = '';
 include __DIR__ . '/navbar.php';
 ?>
+
+
 
 <main class="max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 py-6 md:py-12">
 
@@ -263,7 +269,7 @@ include __DIR__ . '/navbar.php';
                         <?php elseif ($p['status'] === 'Tersedia'): ?>
                             <div class="dev-msg text-[7px] md:text-sm text-center italic mt-auto pt-1 md:pt-2 truncate">✓ Siap</div>
                         <?php elseif ($p['status'] === 'Perawatan'): ?>
-                            <div class="dev-msg text-[7px] md:text-sm text-center mt-auto pt-1 md:pt-2 truncate">🔧 Rusak</div>
+                            <div class="dev-msg text-[7px] md:text-sm text-center mt-auto pt-1 md:pt-2 truncate">🔧 Maintenance</div>
                         <?php endif; ?>
                     </article>
                 <?php endforeach; ?>

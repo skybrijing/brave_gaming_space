@@ -1,6 +1,10 @@
 <?php
 require_once __DIR__ . "/config/koneksi.php";
 require_once __DIR__ . "/config/pengaturan_vip.php";
+require_once __DIR__ . '/config/pengaturan_perawatan.php';
+
+
+$infoPerawatan = getInfoPerawatanPelanggan($conn);
 
 /* ===== Variabel untuk navbar ===== */
 $navActive = 'beranda';
@@ -590,6 +594,7 @@ if ($checkTabel && $checkTabel->num_rows > 0) {
 <body>
 
 <?php include __DIR__ . '/navbar.php'; ?>
+
 
 <?php if (!$vipAktif): ?>
 <section class="max-w-[1200px] mx-auto mt-4 px-4">

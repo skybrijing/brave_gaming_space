@@ -4,13 +4,12 @@ session_start();
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/../config/koneksi.php';
 require_once __DIR__ . '/harga.php';
+require_once __DIR__ . '/../config/pengaturan_perawatan.php';
 
 date_default_timezone_set('Asia/Jakarta');
 
-// Samakan zona waktu MySQL dengan PHP.
 $conn->query("SET time_zone = '+07:00'");
 
-// Membuat tabel sesi jika belum tersedia (schema lengkap dengan durasi_jam).
 $conn->query("
     CREATE TABLE IF NOT EXISTS billing_sesi (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -26,7 +25,6 @@ $conn->query("
     ) ENGINE=InnoDB
 ");
 
-// Auto-migrate: kalau tabel lama belum punya kolom durasi_jam, tambahkan.
 $checkDurasi = $conn->query("SHOW COLUMNS FROM billing_sesi LIKE 'durasi_jam'");
 if ($checkDurasi && $checkDurasi->num_rows === 0) {
     $conn->query("
@@ -35,20 +33,40 @@ if ($checkDurasi && $checkDurasi->num_rows === 0) {
     ");
 }
 
-// Pesan flash (Post/Redirect/Get)
+siapkanTabelPengaturanPerawatan($conn);
+
 $pesan = $_SESSION['flash_pesan'] ?? '';
 $error = $_SESSION['flash_error'] ?? '';
 unset($_SESSION['flash_pesan'], $_SESSION['flash_error']);
 
-// Daftar jenis perangkat yang VALID.
 const JENIS_PERANGKAT_VALID = ['PC', 'PS4', 'VIP PS5'];
 const DURASI_MIN = 1;
 const DURASI_MAX = 24;
 
-// Proses semua aksi POST.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $aksi = $_POST['aksi'] ?? '';
     $perangkatId = filter_input(INPUT_POST, 'perangkat_id', FILTER_VALIDATE_INT);
+
+    // ================================================================
+    // SIMPAN CATATAN PERAWATAN (untuk pelanggan)
+    // ================================================================
+    if ($aksi === 'simpan_catatan_perawatan') {
+        try {
+            $catatanBaru = trim($_POST['catatan_perawatan'] ?? '');
+            if (mb_strlen($catatanBaru) > 500) {
+                throw new Exception('Catatan maksimal 500 karakter.');
+            }
+            setCatatanPerawatan($conn, $catatanBaru);
+            $_SESSION['flash_pesan'] = $catatanBaru === ''
+                ? 'Catatan perawatan berhasil dihapus.'
+                : 'Catatan perawatan berhasil disimpan. Pelanggan akan melihat pesan ini.';
+        } catch (Throwable $e) {
+            $_SESSION['flash_error'] = $e->getMessage();
+        }
+
+        header('Location: ' . $_SERVER['PHP_SELF']);
+        exit;
+    }
 
     // ================================================================
     // TAMBAH PERANGKAT BARU
@@ -87,6 +105,82 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $_SESSION['flash_pesan'] = 'Perangkat "' . $kode . '" berhasil ditambahkan.';
         } catch (Throwable $e) {
+            $_SESSION['flash_error'] = $e->getMessage();
+        }
+
+        header('Location: ' . $_SERVER['PHP_SELF']);
+        exit;
+    }
+
+    // ================================================================
+    // PERAWATAN MASSAL PER KATEGORI
+    // ================================================================
+    if ($aksi === 'perawatan_jenis' || $aksi === 'selesai_perawatan_jenis') {
+        $jenisTarget = trim($_POST['jenis'] ?? '');
+
+        if (!in_array($jenisTarget, JENIS_PERANGKAT_VALID, true)) {
+            $_SESSION['flash_error'] = 'Jenis perangkat tidak valid.';
+            header('Location: ' . $_SERVER['PHP_SELF']);
+            exit;
+        }
+
+        try {
+            $conn->begin_transaction();
+
+            if ($aksi === 'perawatan_jenis') {
+                $stmt = $conn->prepare(
+                    "SELECT COUNT(*) AS n
+                     FROM billing_sesi b
+                     JOIN perangkat p ON p.id = b.perangkat_id
+                     WHERE b.status = 'Berjalan' AND p.jenis = ?"
+                );
+                $stmt->bind_param('s', $jenisTarget);
+                $stmt->execute();
+                $aktifCount = (int) $stmt->get_result()->fetch_assoc()['n'];
+                $stmt->close();
+
+                if ($aktifCount > 0) {
+                    throw new Exception(
+                        "Masih ada {$aktifCount} sesi billing berjalan di kategori {$jenisTarget}. " .
+                        "Hentikan billing terlebih dahulu."
+                    );
+                }
+
+                $stmt = $conn->prepare(
+                    "UPDATE perangkat SET status = 'Perawatan'
+                     WHERE jenis = ? AND status = 'Tersedia'"
+                );
+                $stmt->bind_param('s', $jenisTarget);
+                $stmt->execute();
+                $affected = $stmt->affected_rows;
+                $stmt->close();
+
+                if ($affected === 0) {
+                    throw new Exception("Tidak ada perangkat {$jenisTarget} berstatus Tersedia untuk dirawat.");
+                }
+
+                $_SESSION['flash_pesan'] = "{$affected} perangkat {$jenisTarget} berhasil masuk perawatan.";
+
+            } else {
+                $stmt = $conn->prepare(
+                    "UPDATE perangkat SET status = 'Tersedia'
+                     WHERE jenis = ? AND status = 'Perawatan'"
+                );
+                $stmt->bind_param('s', $jenisTarget);
+                $stmt->execute();
+                $affected = $stmt->affected_rows;
+                $stmt->close();
+
+                if ($affected === 0) {
+                    throw new Exception("Tidak ada perangkat {$jenisTarget} berstatus Perawatan.");
+                }
+
+                $_SESSION['flash_pesan'] = "{$affected} perangkat {$jenisTarget} selesai perawatan & kembali tersedia.";
+            }
+
+            $conn->commit();
+        } catch (Throwable $e) {
+            $conn->rollback();
             $_SESSION['flash_error'] = $e->getMessage();
         }
 
@@ -158,7 +252,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             } elseif ($aksi === 'mulai') {
 
-                // --- Validasi durasi ---
                 $durasi = filter_input(INPUT_POST, 'durasi_jam', FILTER_VALIDATE_INT);
                 if ($durasi === false || $durasi === null || $durasi < DURASI_MIN || $durasi > DURASI_MAX) {
                     throw new Exception('Durasi harus antara ' . DURASI_MIN . '–' . DURASI_MAX . ' jam.');
@@ -187,7 +280,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 }
 
-                // 1. Buat data billing_sesi
                 $stmt = $conn->prepare(
                     "INSERT INTO billing_sesi
                         (perangkat_id, waktu_mulai, tarif_per_jam, durasi_jam, status)
@@ -197,7 +289,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute();
                 $stmt->close();
 
-                // 2. Ubah status perangkat
                 $stmt = $conn->prepare(
                     "UPDATE perangkat SET status = 'Digunakan'
                      WHERE id = ? AND status = 'Tersedia'"
@@ -210,11 +301,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $stmt->close();
 
-                // ============= SINKRONISASI KE BOOKING VIP SAAT MULAI =============
                 if (preg_match('/VIP/i', $perangkat['jenis'] . ' ' . $perangkat['nama'])) {
                     $waktuSelesaiAwal = date('Y-m-d H:i:s', strtotime($sekarang) + $durasi * 3600);
-                    
-                    // Cari apakah ada jadwal booking VIP yang aktif/mendatang
+
                     $stmtBook = $conn->prepare("
                         SELECT id FROM booking_vip 
                         WHERE perangkat_id = ? 
@@ -229,7 +318,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $stmtBook->close();
 
                     if ($bookingAda) {
-                        // Jika ada, sesuaikan waktunya dengan billing yang baru dimulai
                         $stmtUpdateB = $conn->prepare("
                             UPDATE booking_vip 
                             SET waktu_mulai = ?, waktu_selesai = ?, durasi_jam = ?, status = 'Dipesan' 
@@ -239,7 +327,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $stmtUpdateB->execute();
                         $stmtUpdateB->close();
                     } else {
-                        // Jika tidak ada (Walk-in), otomatis buatkan jadwal di Booking VIP
                         $estimasiAwal = hitungBiayaSesi('PS5', $sekarang, $waktuSelesaiAwal, 0);
                         $stmtInsertB = $conn->prepare("
                             INSERT INTO booking_vip (perangkat_id, nama_pelanggan, no_hp, waktu_mulai, waktu_selesai, durasi_jam, estimasi_biaya, status)
@@ -250,14 +337,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $stmtInsertB->close();
                     }
                 }
-                // ======================================================================
 
                 $jamSelesai = date('H:i', strtotime($sekarang) + $durasi * 3600);
                 $_SESSION['flash_pesan'] = 'Billing dimulai · ' . $durasi . ' jam · selesai jam ' . $jamSelesai . '.';
 
-            // ================================================================
-            // TAMBAH WAKTU (extend durasi sesi berjalan & sinkronisasi booking)
-            // ================================================================
             } elseif ($aksi === 'tambah_waktu') {
 
                 $tambahan = filter_input(INPUT_POST, 'tambahan_jam', FILTER_VALIDATE_INT);
@@ -290,11 +373,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 }
 
-                // ========================================================
-                // SINKRONISASI DENGAN BOOKING VIP SAAT TAMBAH WAKTU
-                // ========================================================
                 if (preg_match('/VIP/i', $perangkat['jenis'] . ' ' . $perangkat['nama'])) {
-                    
                     $stmtBook = $conn->prepare("
                         SELECT id, waktu_mulai, waktu_selesai, durasi_jam, nama_pelanggan 
                         FROM booking_vip
@@ -315,7 +394,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $waktuSelesaiBaru = date('Y-m-d H:i:s', strtotime($waktuSelesaiLama) + ($tambahan * 3600));
                         $durasiBaruBooking = (int)$bookingAktif['durasi_jam'] + $tambahan;
 
-                        // Cek apakah bentrok dengan jadwal booking VIP berikutnya
                         $stmtNext = $conn->prepare("
                             SELECT waktu_mulai, nama_pelanggan FROM booking_vip
                             WHERE perangkat_id = ?
@@ -331,16 +409,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $nextBooking = $stmtNext->get_result()->fetch_assoc();
                         $stmtNext->close();
 
-                        // Jika perpanjangan melewati jadwal booking berikutnya, tolak!
                         if ($nextBooking && $waktuSelesaiBaru > $nextBooking['waktu_mulai']) {
                             $jamBentrok = date('H:i', strtotime($nextBooking['waktu_mulai']));
                             throw new Exception("Gagal menambah waktu: Akan bentrok dengan booking berikutnya (a.n. {$nextBooking['nama_pelanggan']}) pada jam $jamBentrok.");
                         }
 
-                        // Hitung ulang estimasi biaya
                         $estimasiBaru = hitungBiayaSesi('PS5', $bookingAktif['waktu_mulai'], $waktuSelesaiBaru, 0);
 
-                        // Update tabel booking_vip
                         $stmtUpdateBook = $conn->prepare("
                             UPDATE booking_vip
                             SET waktu_selesai = ?,
@@ -353,9 +428,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $stmtUpdateBook->close();
                     }
                 }
-                // ========================================================
 
-                // Update tabel billing_sesi
                 $stmt = $conn->prepare("UPDATE billing_sesi SET durasi_jam = ? WHERE id = ?");
                 $stmt->bind_param('ii', $durasiBaru, $sesiAktif['id']);
                 $stmt->execute();
@@ -405,7 +478,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute();
                 $stmt->close();
 
-                // ============= SINKRONISASI SELESAI KE BOOKING VIP =============
                 if (preg_match('/VIP/i', $perangkat['jenis'] . ' ' . $perangkat['nama'])) {
                     $stmtBookDone = $conn->prepare("
                         UPDATE booking_vip 
@@ -418,7 +490,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $stmtBookDone->execute();
                     $stmtBookDone->close();
                 }
-                // ================================================================
 
                 $_SESSION['flash_pesan'] = 'Billing selesai. Total biaya: ' . rupiah($biaya);
             }
@@ -435,7 +506,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-// Daftar perangkat dan sesi aktif (termasuk durasi_jam).
 $sql = "
     SELECT
         p.id,
@@ -461,7 +531,6 @@ while ($row = $result->fetch_assoc()) {
     $perangkatList[] = $row;
 }
 
-// Kelompokkan per jenis
 $perJenis = [];
 foreach (JENIS_PERANGKAT_VALID as $j) $perJenis[$j] = [];
 foreach ($perangkatList as $p) {
@@ -470,7 +539,6 @@ foreach ($perangkatList as $p) {
     $perJenis[$j][] = $p;
 }
 
-// Ringkasan per jenis
 $ringkasJenis = [];
 foreach ($perJenis as $jenis => $list) {
     $total = 0; $dipakai = 0; $tersedia = 0; $perawatan = 0;
@@ -484,6 +552,21 @@ foreach ($perJenis as $jenis => $list) {
     $ringkasJenis[$jenis] = compact('total', 'tersedia', 'dipakai', 'perawatan');
 }
 
+// ✅ Total untuk panel catatan perawatan
+$totalTersedia  = 0;
+$totalPerawatan = 0;
+$totalDigunakan = 0;
+foreach ($ringkasJenis as $r) {
+    $totalTersedia  += $r['tersedia'];
+    $totalPerawatan += $r['perawatan'];
+    $totalDigunakan += $r['dipakai'];
+}
+
+// ✅ Catatan perawatan saat ini
+$dataCatatan       = getCatatanPerawatan($conn);
+$catatanPerawatan  = trim((string)($dataCatatan['catatan'] ?? ''));
+$diperbaruiPada    = $dataCatatan['diperbarui_pada'] ?? null;
+
 $riwayat = $conn->query("
     SELECT
         b.id, p.kode, p.nama, p.jenis,
@@ -495,7 +578,6 @@ $riwayat = $conn->query("
     LIMIT 10
 ");
 
-// ✅ VARIABEL UNTUK MENANDAI MENU AKTIF DI SIDEBAR
 $activePage = 'billing';
 ?>
 <!DOCTYPE html>
@@ -505,7 +587,6 @@ $activePage = 'billing';
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Billing Perangkat | Brave Gaming Space</title>
 
-<!-- ✅ TAILWIND CSS -->
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
   tailwind.config = {
@@ -521,10 +602,8 @@ $activePage = 'billing';
 </head>
 <body class="bg-[#14171d] text-[#f4f4f5] font-sans antialiased min-h-screen">
 
-    <!-- ✅ INCLUDE SIDEBAR -->
     <?php include 'sidebar.php'; ?>
 
-    <!-- Mobile Header -->
     <header class="md:hidden flex items-center justify-between bg-[#15181e] border-b border-[#303541] p-4 sticky top-0 z-30">
         <div class="text-lg font-black tracking-widest text-white"><span class="text-[#ff8a24]">BRAVE</span> BILLING</div>
         <button id="btn-toggle-sidebar" class="p-2 text-gray-400 hover:text-white bg-[#252932] rounded-lg focus:outline-none">
@@ -532,10 +611,8 @@ $activePage = 'billing';
         </button>
     </header>
 
-    <!-- Main Content -->
     <main class="md:ml-64 p-4 md:p-8 transition-all duration-300">
 
-        <!-- Header Section -->
         <div class="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 mb-8">
             <div>
                 <h1 class="text-2xl md:text-3xl font-bold text-white mb-1">Billing Perangkat</h1>
@@ -568,6 +645,29 @@ $activePage = 'billing';
             </div>
         <?php endif; ?>
 
+       
+
+        <!-- ===== NOTE PANDUAN PERAWATAN ===== -->
+        <div class="bg-gradient-to-r from-yellow-500/10 to-[#1a1d25] border border-yellow-500/30 rounded-2xl p-4 md:p-5 mb-6 shadow-lg">
+            <div class="flex items-start gap-3">
+                <div class="w-9 h-9 rounded-lg bg-yellow-500/20 text-yellow-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <h3 class="font-bold text-white text-sm md:text-base mb-1 flex items-center gap-2">📌 Panduan Perawatan Massal</h3>
+                    <ul class="text-xs md:text-sm text-gray-300 space-y-1.5 leading-relaxed">
+                        <li class="flex gap-2"><span class="text-yellow-400 shrink-0">•</span><span>Setiap kategori (<strong class="text-white">PC / PS4 / VIP PS5</strong>) punya tombol perawatan massal sendiri di header-nya.</span></li>
+                        <li class="flex gap-2"><span class="text-yellow-400 shrink-0">•</span><span>Klik <strong class="text-[#f0a52b]">⚙ Perawatan Semua</strong> untuk memindahkan semua device <em>Tersedia</em> ke status <em>Perawatan</em> sekaligus.</span></li>
+                        <li class="flex gap-2"><span class="text-yellow-400 shrink-0">•</span><span>Klik <strong class="text-green-400">✓ Selesai Semua</strong> untuk mengembalikan semua device <em>Perawatan</em> ke status <em>Tersedia</em>.</span></li>
+                        <li class="flex gap-2"><span class="text-yellow-400 shrink-0">•</span><span>⚠️ <strong class="text-white">Wajib hentikan billing dulu</strong> di kategori tersebut sebelum perawatan massal.</span></li>
+                        <li class="flex gap-2"><span class="text-yellow-400 shrink-0">•</span><span>💬 Jangan lupa isi <strong>Catatan Perawatan</strong> di atas agar pelanggan tahu apa yang sedang diperbaiki.</span></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
         <!-- Tambah Perangkat Baru -->
         <details class="group bg-[#1a1d25] border border-[#303541] rounded-2xl mb-8 overflow-hidden shadow-lg">
             <summary class="flex items-center justify-between p-4 md:p-5 cursor-pointer hover:bg-[#252932]/50 transition-colors font-bold text-white list-none">
@@ -582,7 +682,6 @@ $activePage = 'billing';
             <div class="p-4 md:p-5 border-t border-[#303541] bg-[#15181e]">
                 <form method="post" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 items-end" onsubmit="return confirm('Tambahkan perangkat baru?')">
                     <input type="hidden" name="aksi" value="tambah_perangkat">
-
                     <div>
                         <label class="block text-xs font-semibold text-gray-400 mb-1.5 uppercase tracking-wider">Kode Perangkat</label>
                         <input type="text" name="kode" required maxlength="20" placeholder="Misal: PC-06, PS5-03" class="w-full px-3 py-2.5 bg-[#111318] border border-[#303541] rounded-lg text-white focus:outline-none focus:border-[#ff8a24] focus:ring-1 focus:ring-[#ff8a24] text-sm transition-all">
@@ -613,49 +712,65 @@ $activePage = 'billing';
         <?php foreach ($perJenis as $jenis => $list): if (empty($list)) continue; $r = $ringkasJenis[$jenis]; ?>
         <section class="mb-10">
             <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-4">
-                <h2 class="text-lg md:text-xl font-bold text-white flex items-center gap-3">
-                    <?= htmlspecialchars($jenis) ?>
-                </h2>
-                <div class="flex flex-wrap gap-2">
+                <h2 class="text-lg md:text-xl font-bold text-white flex items-center gap-3"><?= htmlspecialchars($jenis) ?></h2>
+                <div class="flex flex-wrap gap-2 items-center">
                     <span class="px-3 py-1 rounded-full bg-[#1a1d25] border border-[#303541] text-xs font-semibold text-gray-300">Total: <?= (int)$r['total'] ?></span>
                     <span class="px-3 py-1 rounded-full bg-green-500/10 border border-green-500/30 text-xs font-semibold text-green-400">Tersedia: <?= (int)$r['tersedia'] ?></span>
                     <span class="px-3 py-1 rounded-full bg-orange-500/10 border border-orange-500/30 text-xs font-semibold text-orange-400">Dipakai: <?= (int)$r['dipakai'] ?></span>
                     <?php if ($r['perawatan'] > 0): ?>
-                        <span class="px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs font-semibold text-red-400">Rusak: <?= (int)$r['perawatan'] ?></span>
+                        <span class="px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs font-semibold text-red-400">maintenance: <?= (int)$r['perawatan'] ?></span>
+                    <?php endif; ?>
+                    <?php if ($r['tersedia'] > 0): ?>
+                        <form method="post" class="inline" onsubmit="return confirm('Masukkan SEMUA perangkat <?= htmlspecialchars(addslashes($jenis)) ?> yang Tersedia (<?= (int)$r['tersedia'] ?> unit) ke perawatan?\n\nPastikan tidak ada pelanggan di kategori ini yang akan bermain.')">
+                            <input type="hidden" name="aksi" value="perawatan_jenis">
+                            <input type="hidden" name="jenis" value="<?= htmlspecialchars($jenis) ?>">
+                            <button type="submit" class="px-3 py-1.5 rounded-lg bg-[#f0a52b] hover:bg-yellow-500 text-black text-xs font-bold shadow-lg shadow-yellow-900/30 transition-colors whitespace-nowrap">
+                                ⚙ Perawatan Semua (<?= (int)$r['tersedia'] ?>)
+                            </button>
+                        </form>
+                    <?php endif; ?>
+                    <?php if ($r['perawatan'] > 0): ?>
+                        <form method="post" class="inline" onsubmit="return confirm('Selesaikan perawatan SEMUA <?= htmlspecialchars(addslashes($jenis)) ?> (<?= (int)$r['perawatan'] ?> unit) dan kembalikan ke Tersedia?')">
+                            <input type="hidden" name="aksi" value="selesai_perawatan_jenis">
+                            <input type="hidden" name="jenis" value="<?= htmlspecialchars($jenis) ?>">
+                            <button type="submit" class="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-500 text-white text-xs font-bold shadow-lg shadow-green-900/30 transition-colors whitespace-nowrap">
+                                ✓ Selesai Semua (<?= (int)$r['perawatan'] ?>)
+                            </button>
+                        </form>
                     <?php endif; ?>
                 </div>
+                <?php if ($r['perawatan'] > 0 && $r['tersedia'] === 0 && $r['dipakai'] === 0): ?>
+                    <div class="w-full mt-2 text-[11px] text-yellow-400 bg-yellow-500/10 border border-yellow-500/30 rounded-lg px-3 py-2 flex items-center gap-2">
+                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+                        <span>Semua device <strong><?= htmlspecialchars($jenis) ?></strong> sedang dalam perawatan. Klik <strong>Selesai Semua</strong> saat maintenance selesai.</span>
+                    </div>
+                <?php elseif ($r['tersedia'] > 0 && $r['perawatan'] > 0): ?>
+                    <div class="w-full mt-2 text-[11px] text-gray-400 bg-[#252932]/50 border border-[#303541] rounded-lg px-3 py-2 flex items-center gap-2">
+                        <svg class="w-4 h-4 shrink-0 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <span><strong class="text-[#f0a52b]"><?= (int)$r['tersedia'] ?></strong> device siap dipakai, <strong class="text-red-400"><?= (int)$r['perawatan'] ?></strong> dalam perawatan. Gunakan tombol di atas untuk ubah massal.</span>
+                    </div>
+                <?php endif; ?>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                 <?php foreach ($list as $p):
                     $kategori = kategoriPerangkat($p['jenis'], $p['nama']);
                     $aktif = !empty($p['sesi_id']);
-                    $tersedia = $p['status'] === 'Tersedia' && !$aktif;
-
                     $biaya = 0;
                     if ($aktif) {
-                        try {
-                            $biaya = hitungBiayaSesi($kategori, $p['waktu_mulai'], null, $p['tarif_sesi']);
-                        } catch (Throwable $e) {
-                            $biaya = 0;
-                        }
+                        try { $biaya = hitungBiayaSesi($kategori, $p['waktu_mulai'], null, $p['tarif_sesi']); }
+                        catch (Throwable $e) { $biaya = 0; }
                     }
-
-                    // Penentuan warna border & background berdasarkan status
-                    $cardClass = 'bg-[#1a1d25] border-[#303541]'; // Default
+                    $cardClass = 'bg-[#1a1d25] border-[#303541]';
                     if ($aktif) $cardClass = 'bg-[#2b1216] border-[#c93636] shadow-[0_0_15px_rgba(201,54,54,0.15)]';
                     elseif ($p['status'] === 'Tersedia') $cardClass = 'bg-[#0e1f15] border-[#2c7a45] hover:border-green-400 transition-colors';
                     elseif ($p['status'] === 'Perawatan') $cardClass = 'bg-[#2b2414] border-[#f0a52b]';
                 ?>
                 <article class="border-2 <?= $cardClass ?> rounded-2xl p-5 flex flex-col transition-all relative overflow-hidden">
-
-                    <!-- Card Header -->
                     <div class="flex justify-between items-start mb-2">
                         <h3 class="text-base font-bold text-white truncate pr-2"><?= htmlspecialchars($p['nama'] ?: $p['kode']) ?></h3>
                         <span class="text-[10px] px-2 py-1 rounded bg-black/40 text-gray-300 font-mono border border-white/10 shrink-0"><?= htmlspecialchars($p['kode']) ?></span>
                     </div>
-
-                    <!-- Status Badge -->
                     <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold self-start mb-4 <?= $aktif ? 'bg-orange-500/20 text-orange-400' : ($p['status'] === 'Tersedia' ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400') ?>">
                         <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
                         <?= $aktif ? 'Digunakan' : htmlspecialchars($p['status']) ?>
@@ -664,16 +779,12 @@ $activePage = 'billing';
                     <?php if ($aktif):
                         $mulaiTs = strtotime($p['waktu_mulai']);
                         $nowTs   = time();
-                        $elapsed = $nowTs - $mulaiTs;
                         $durasi  = (int)($p['durasi_jam'] ?? 0);
                     ?>
-                        <!-- Info Sesi Aktif -->
                         <div class="bg-black/20 rounded-xl p-3 mb-4 mt-auto border border-white/5">
                             <div class="flex justify-between text-xs text-gray-400 mb-1">
                                 <span>Mulai: <strong class="text-white"><?= date('H:i', $mulaiTs) ?></strong></span>
-                                <?php if ($durasi > 0): ?>
-                                    <span>Durasi: <strong class="text-white"><?= $durasi ?> jam</strong></span>
-                                <?php endif; ?>
+                                <?php if ($durasi > 0): ?><span>Durasi: <strong class="text-white"><?= $durasi ?> jam</strong></span><?php endif; ?>
                             </div>
                             <?php if ($durasi > 0):
                                 $selesaiTs = $mulaiTs + $durasi * 3600;
@@ -682,28 +793,19 @@ $activePage = 'billing';
                                 <div class="text-center mt-2 pb-2 border-b border-white/5">
                                     <?php if ($sisaSec >= 0): ?>
                                         <div class="text-[10px] text-gray-400 uppercase tracking-widest mb-0.5">Sisa Waktu</div>
-                                        <div class="font-mono text-xl font-bold text-[#4ade80]">
-                                            <?= floor($sisaSec / 3600) ?>j <?= floor(($sisaSec % 3600) / 60) ?>m
-                                        </div>
+                                        <div class="font-mono text-xl font-bold text-[#4ade80]"><?= floor($sisaSec / 3600) ?>j <?= floor(($sisaSec % 3600) / 60) ?>m</div>
                                     <?php else: ?>
                                         <div class="text-[10px] text-red-400 uppercase tracking-widest mb-0.5">⚠ Terlambat</div>
-                                        <div class="font-mono text-xl font-bold text-red-500 animate-pulse">
-                                            <?= floor(abs($sisaSec) / 3600) ?>j <?= floor((abs($sisaSec) % 3600) / 60) ?>m
-                                        </div>
+                                        <div class="font-mono text-xl font-bold text-red-500 animate-pulse"><?= floor(abs($sisaSec) / 3600) ?>j <?= floor((abs($sisaSec) % 3600) / 60) ?>m</div>
                                     <?php endif; ?>
                                 </div>
                             <?php endif; ?>
-
                             <div class="text-center mt-2">
                                 <span class="text-[10px] text-gray-400 uppercase tracking-widest">Estimasi Biaya</span>
                                 <div class="text-lg font-bold text-[#ff8a24]"><?= rupiah($biaya) ?></div>
                             </div>
                         </div>
-
-                        <!-- ⭐ FORM TAMBAH WAKTU -->
-                        <?php if ($durasi < DURASI_MAX):
-                            $sisaKuota = DURASI_MAX - max(0, $durasi);
-                        ?>
+                        <?php if ($durasi < DURASI_MAX): $sisaKuota = DURASI_MAX - max(0, $durasi); ?>
                             <form method="post" onsubmit="return confirm('Tambahkan ' + this.tambahan_jam.value + ' jam ke sesi ini?')" class="mb-2">
                                 <input type="hidden" name="perangkat_id" value="<?= (int)$p['id'] ?>">
                                 <input type="hidden" name="aksi" value="tambah_waktu">
@@ -715,11 +817,8 @@ $activePage = 'billing';
                                 </div>
                             </form>
                         <?php else: ?>
-                            <div class="mb-2 text-center text-[11px] text-yellow-500 font-semibold py-1.5 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
-                                ⚠ Durasi sudah mencapai batas maksimal (<?= DURASI_MAX ?> jam)
-                            </div>
+                            <div class="mb-2 text-center text-[11px] text-yellow-500 font-semibold py-1.5 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">⚠ Durasi sudah mencapai batas maksimal (<?= DURASI_MAX ?> jam)</div>
                         <?php endif; ?>
-
                         <form method="post" onsubmit="return confirm('Akhiri billing perangkat ini?')" class="mt-auto">
                             <input type="hidden" name="perangkat_id" value="<?= (int)$p['id'] ?>">
                             <input type="hidden" name="aksi" value="berhenti">
@@ -727,48 +826,35 @@ $activePage = 'billing';
                         </form>
 
                     <?php elseif ($p['status'] === 'Tersedia'): ?>
-                        <!-- Info Tersedia -->
                         <div class="bg-black/20 rounded-xl p-3 mb-4 mt-auto text-center flex flex-col items-center justify-center min-h-[80px] border border-white/5">
                             <svg class="w-7 h-7 text-green-400 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                             <span class="text-sm font-bold text-green-400">Siap Digunakan</span>
                         </div>
-
-                        <!-- Form Mulai Billing -->
                         <form method="post" onsubmit="return confirm('Mulai billing ' + this.durasi_jam.value + ' jam?')" class="mt-auto">
                             <input type="hidden" name="perangkat_id" value="<?= (int)$p['id'] ?>">
                             <input type="hidden" name="aksi" value="mulai">
-
                             <div class="flex items-center gap-2 mb-3 bg-black/30 p-1.5 rounded-lg border border-white/10">
                                 <label class="text-[11px] font-semibold text-gray-400 pl-1 uppercase">Durasi:</label>
                                 <input type="number" name="durasi_jam" id="durasi-<?= (int)$p['id'] ?>" min="<?= DURASI_MIN ?>" max="<?= DURASI_MAX ?>" value="1" required oninput="updatePreview<?= (int)$p['id'] ?>(this)" class="w-14 bg-[#111318] text-center text-white border border-gray-600 rounded py-1 text-sm font-bold focus:outline-none focus:border-[#ff8a24]">
                                 <span class="text-[11px] text-gray-400">jam</span>
                                 <span class="text-[10px] text-green-400 font-bold ml-auto pr-1" id="preview-<?= (int)$p['id'] ?>"></span>
                             </div>
-
                             <button class="w-full bg-green-600 hover:bg-green-500 text-white font-bold py-2.5 rounded-xl transition-colors text-sm mb-2 shadow-lg shadow-green-900/30" type="submit">Mulai Billing</button>
                         </form>
-
-                        <!-- Form Perawatan -->
                         <form method="post" onsubmit="return confirm('Masukkan perangkat ke perawatan?')">
                             <input type="hidden" name="perangkat_id" value="<?= (int)$p['id'] ?>">
                             <input type="hidden" name="aksi" value="perawatan">
                             <button class="w-full bg-[#f0a52b] hover:bg-yellow-500 text-black font-bold py-2 rounded-xl transition-colors text-xs" type="submit">Set Perawatan</button>
                         </form>
-
                         <script>
                         (function() {
                             function updatePreview<?= (int)$p['id'] ?>(input) {
                                 var val = parseInt(input.value, 10) || 0;
                                 var preview = document.getElementById('preview-<?= (int)$p['id'] ?>');
                                 if (val > 0) {
-                                    var now = new Date();
-                                    var end = new Date(now.getTime() + val * 3600 * 1000);
-                                    var hh = String(end.getHours()).padStart(2, '0');
-                                    var mm = String(end.getMinutes()).padStart(2, '0');
-                                    preview.textContent = '→ ' + hh + ':' + mm;
-                                } else {
-                                    preview.textContent = '';
-                                }
+                                    var end = new Date(Date.now() + val * 3600 * 1000);
+                                    preview.textContent = '→ ' + String(end.getHours()).padStart(2,'0') + ':' + String(end.getMinutes()).padStart(2,'0');
+                                } else preview.textContent = '';
                             }
                             window.updatePreview<?= (int)$p['id'] ?> = updatePreview<?= (int)$p['id'] ?>;
                             updatePreview<?= (int)$p['id'] ?>(document.getElementById('durasi-<?= (int)$p['id'] ?>'));
@@ -776,19 +862,15 @@ $activePage = 'billing';
                         </script>
 
                     <?php elseif ($p['status'] === 'Perawatan'): ?>
-                        <!-- Info Perawatan -->
                         <div class="bg-black/20 rounded-xl p-3 mb-4 mt-auto text-center flex flex-col items-center justify-center min-h-[80px] border border-white/5">
                             <svg class="w-7 h-7 text-yellow-500 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
                             <span class="text-sm font-bold text-yellow-500">Sedang Diperbaiki</span>
                         </div>
-
-                        <!-- Form Selesai Perawatan -->
                         <form method="post" onsubmit="return confirm('Tandai perangkat selesai diperbaiki?')" class="mt-auto">
                             <input type="hidden" name="perangkat_id" value="<?= (int)$p['id'] ?>">
                             <input type="hidden" name="aksi" value="selesai_perawatan">
                             <button class="w-full bg-green-600 hover:bg-green-500 text-white font-bold py-2.5 rounded-xl transition-colors text-sm shadow-lg shadow-green-900/30" type="submit">Selesai Perawatan</button>
                         </form>
-
                     <?php endif; ?>
                 </article>
                 <?php endforeach; ?>
@@ -796,7 +878,7 @@ $activePage = 'billing';
         </section>
         <?php endforeach; ?>
 
-        <!-- Riwayat Billing Table -->
+        <!-- Riwayat Billing -->
         <div class="mt-8">
             <h2 class="text-xl font-bold text-white mb-4">Riwayat Billing Terakhir</h2>
             <div class="overflow-x-auto rounded-xl border border-[#303541] bg-[#1a1d25] shadow-lg">
