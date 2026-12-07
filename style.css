@@ -1,0 +1,485 @@
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    background: #111318;
+    color: #f4f4f5;
+    font-family: Arial, sans-serif;
+    line-height: 1.6;
+}
+
+.navbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    padding: 20px 7%;
+    background: #191c23;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+.logo {
+    color: #ff8a24;
+    font-weight: bold;
+    text-decoration: none;
+}
+
+nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+}
+
+nav a, footer a {
+    color: #f4f4f5;
+    text-decoration: none;
+}
+
+nav a:hover, footer a:hover {
+    color: #ff8a24;
+}
+
+.hero {
+    padding: 100px 7%;
+    min-height: 380px;
+    background: linear-gradient(120deg, #222630, #111318);
+}
+
+.hero h1 {
+    font-size: clamp(34px, 5vw, 58px);
+    line-height: 1.15;
+    margin: 15px 0;
+}
+
+.hero p {
+    max-width: 600px;
+    margin-bottom: 20px;
+}
+
+.label {
+    color: #ff8a24;
+    font-weight: bold;
+}
+
+.section {
+    padding: 65px 7%;
+    scroll-margin-top: 85px;
+}
+
+.section h2 {
+    margin-bottom: 20px;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(210px, 1fr));
+    gap: 18px;
+    margin: 24px 0;
+}
+
+.card {
+    background: #1c2029;
+    border: 1px solid #303541;
+    border-radius: 12px;
+    padding: 24px;
+}
+
+.card h3 {
+    margin-bottom: 12px;
+    color: #ff9b45;
+}
+
+.btn {
+    display: inline-block;
+    margin: 8px 8px 8px 0;
+    padding: 11px 18px;
+    border-radius: 7px;
+    background: #ff8a24;
+    color: #171717;
+    text-decoration: none;
+    font-weight: bold;
+}
+
+.btn:hover {
+    background: #ffab60;
+}
+
+.note {
+    color: #b9bec9;
+    font-size: 14px;
+}
+
+footer {
+    padding: 25px 7%;
+    background: #191c23;
+    display: flex;
+    justify-content: space-between;
+    gap: 15px;
+    flex-wrap: wrap;
+}
+
+.kontak-sub{margin:0 0 20px;opacity:.85}
+
+.kontak-grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
+    gap:16px;
+}
+.kontak-card{
+    display:flex;flex-direction:column;align-items:center;
+    gap:8px;padding:24px 14px;text-align:center;
+    background:#1c212b;color:#fff;text-decoration:none;
+    border:1px solid rgba(255,255,255,.12);
+    border-radius:14px;
+    transition:transform .2s, border-color .2s, box-shadow .2s;
+}
+.kontak-card img{
+    width:48px;height:48px;object-fit:contain;
+    transition:transform .2s;
+}
+.kontak-card strong{font-size:16px}
+.kontak-card span{font-size:12px;opacity:.7;word-break:break-all}
+
+.kontak-card:hover{
+    transform:translateY(-4px);
+    border-color:var(--warna);
+    box-shadow:0 8px 22px rgba(0,0,0,.35);
+}
+.kontak-card:hover img{transform:scale(1.12)}
+
+
+
+.fasilitas-card {
+    cursor: pointer;
+}
+
+.fasilitas-card:focus-visible {
+    outline: 2px solid #ff8a24;
+    outline-offset: 4px;
+}
+
+.fasilitas-card .btn-detail {
+    pointer-events: none;
+}
+
+
+/* PERBAIKAN GAMBAR KARTU FASILITAS */
+#fasilitas .fasilitas-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+    width: 100%;
+}
+
+#fasilitas .fasilitas-card {
+    min-width: 0;
+    width: 100%;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+#fasilitas .fasilitas-card img.gambar-fasilitas {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: 150px;
+    min-height: 150px;
+    object-fit: cover;
+    object-position: center;
+    border-radius: 8px;
+    margin: 0 0 14px;
+    flex-shrink: 0;
+}
+
+#fasilitas .fasilitas-card h3 {
+    margin-bottom: 10px;
+}
+
+#fasilitas .fasilitas-card p {
+    margin-bottom: 12px;
+}
+
+#fasilitas .fasilitas-card .btn-detail {
+    align-self: flex-start;
+    margin-top: auto;
+    cursor: pointer;
+}
+
+/* RESPONSIVE TABLET */
+@media (max-width: 900px) {
+    #fasilitas .fasilitas-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* RESPONSIVE HP */
+@media (max-width: 600px) {
+    #fasilitas .fasilitas-cards {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #fasilitas .fasilitas-card img.gambar-fasilitas {
+        height: 210px;
+        min-height: 210px;
+    }
+}
+
+/* Kotak besar per platform */
+.game-section{
+    margin-bottom:32px;
+    padding:22px;
+    border-radius:16px;
+    border:1px solid rgba(128,128,128,.3);
+    background:rgba(128,128,128,.06);
+}
+.game-section h2{margin-top:0}
+
+.game-search{
+    width:100%;max-width:360px;margin:0 0 18px;
+    padding:10px 12px;border-radius:8px;
+    border:1px solid rgba(128,128,128,.35);
+    background:transparent;color:inherit;font:inherit;
+}
+
+/* Kotak per kategori */
+.game-grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(300px,1fr));
+    gap:16px;
+    align-items:start;
+}
+.game-group{
+    padding:16px;
+    border-radius:12px;
+    border:1px solid rgba(128,128,128,.3);
+    background:rgba(255,255,255,.04);
+    box-shadow:0 2px 10px rgba(0,0,0,.08);
+}
+.game-group h3{
+    margin:0 0 12px;
+    padding-bottom:10px;
+    font-size:17px;
+    border-bottom:1px solid rgba(128,128,128,.3);
+}
+.game-count{
+    display:inline-block;margin-left:6px;padding:2px 9px;
+    border-radius:20px;font-size:12px;
+    background:rgba(128,128,128,.25);
+}
+
+/* Kotak kecil per game */
+.game-list{
+    list-style:none;margin:0;padding:0;
+    display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(130px,1fr));
+    gap:8px;
+}
+.game-item{
+    display:flex;flex-direction:column;gap:3px;
+    padding:10px;border-radius:8px;
+    border:1px solid rgba(128,128,128,.3);
+    background:rgba(128,128,128,.08);
+    transition:transform .15s, border-color .15s;
+}
+.game-item:hover{transform:translateY(-2px);border-color:#f0a52b}
+.game-nama{font-weight:bold;font-size:13px;line-height:1.3}
+.game-tipe{font-size:11px;opacity:.7}
+.game-kosong{opacity:.7;font-style:italic}
+
+/* ===== INFORMASI HARGA (jalur reguler + promo) ===== */
+.hg-lane{margin-top:26px}
+.hg-lane-title{
+    margin:0 0 16px;font-size:24px;
+    padding-left:12px;border-left:5px solid #ff8a24;
+}
+.hg-lane-promo{
+    padding:22px;border-radius:18px;
+    background:linear-gradient(135deg,rgba(255,138,36,.14),rgba(255,138,36,.04));
+    border:1px solid rgba(255,138,36,.45);
+}
+
+.hg-grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(300px,1fr));
+    gap:20px;
+}
+.hg-grid-2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+
+.hg-card{
+    position:relative;
+    padding:26px;border-radius:16px;
+    background:#1c2029;color:#fff;
+    border:1px solid #303541;
+    box-shadow:0 6px 20px rgba(0,0,0,.25);
+}
+.hg-promo{border:2px dashed #ff8a24}
+
+.hg-nama{margin:0 0 8px;font-size:26px;color:#ff8a24}
+.hg-fasilitas{margin:0 0 14px;font-size:15px;opacity:.8;line-height:1.5}
+.hg-jam{
+    display:inline-block;margin:0 0 14px;padding:5px 12px;
+    border-radius:20px;font-size:14px;font-weight:bold;
+    background:rgba(255,138,36,.2);color:#ffb366;
+}
+
+.hg-rows{list-style:none;margin:0;padding:0}
+.hg-rows li{
+    display:flex;justify-content:space-between;align-items:center;
+    gap:12px;padding:13px 0;
+    border-bottom:1px solid rgba(255,255,255,.12);
+}
+.hg-rows li:last-child{border-bottom:0}
+.hg-rows span{font-size:17px}
+.hg-rows strong{font-size:22px;text-align:right}
+.hg-rows small{font-size:14px;font-weight:normal;opacity:.7}
+.hg-rows s{font-size:15px;font-weight:normal;opacity:.5;margin-right:4px}
+.hg-rows em{font-style:normal;color:#4ade80}
+
+.hg-sub{
+    margin:20px 0 4px;font-size:15px;font-weight:bold;
+    text-transform:uppercase;letter-spacing:.05em;color:#ffb366;
+}
+.hg-hemat{
+    display:inline-block;margin:10px 8px 0 0;padding:6px 12px;
+    border-radius:20px;font-size:13px;font-weight:bold;
+    background:rgba(74,222,128,.15);color:#4ade80;
+}
+.hg-label{
+    position:absolute;top:-13px;right:18px;
+    padding:4px 14px;border-radius:20px;
+    font-size:12px;font-weight:bold;letter-spacing:.08em;
+    background:#ff8a24;color:#1a1a1a;
+}
+.hg-note{margin-top:20px;font-size:14px;opacity:.7}
+
+/* ===== MODAL DETAIL FASILITAS ===== */
+.modal{
+    position:fixed;inset:0;z-index:1000;
+    background:rgba(0,0,0,.7);
+    display:flex;align-items:center;justify-content:center;
+    padding:18px;
+}
+.modal[hidden]{display:none}
+.modal-box{
+    position:relative;
+    width:100%;max-width:520px;max-height:90vh;overflow-y:auto;
+    background:#1c2029;color:#fff;
+    border:1px solid #303541;
+    border-radius:16px;padding:26px;
+    box-shadow:0 20px 50px rgba(0,0,0,.5);
+}
+.modal-tutup{
+    position:absolute;top:12px;right:14px;
+    background:transparent;border:0;color:#fff;
+    font-size:28px;line-height:1;cursor:pointer;
+}
+.modal-unit{margin:0 0 4px;font-size:14px;opacity:.8}
+.modal-box h3{margin:0 0 10px;font-size:24px;color:#ff8a24}
+.modal-desk{margin:0 0 14px;line-height:1.6;opacity:.9}
+.modal-box h4{margin:18px 0 8px;font-size:15px;border-bottom:1px solid rgba(255,255,255,.15);padding-bottom:6px}
+.modal-spek{margin:0;padding-left:20px;line-height:1.8;font-size:14px}
+.modal-link{
+    display:inline-block;margin-top:18px;
+    background:#ff8a24;color:#1a1a1a;font-weight:bold;
+    padding:10px 16px;border-radius:8px;text-decoration:none;
+}
+.modal-link:hover{opacity:.9}
+
+/* =======================================================
+   PAKSA UKURAN MOBILE MENJADI KECIL & RAPAT
+   ======================================================= */
+@media screen and (max-width: 768px) {
+    /* 1. Perkecil Judul Section */
+    .section h2 { 
+        font-size: 20px !important; 
+        margin-bottom: 8px !important; 
+    }
+    .section-desc, .kontak-sub { 
+        font-size: 13px !important; 
+        margin-bottom: 15px !important; 
+    }
+
+    /* 2. Fasilitas Kami */
+    .fasilitas-cards { 
+        grid-template-columns: 1fr !important; 
+        gap: 15px !important; 
+    }
+    .fasilitas-card { 
+        padding: 15px !important; 
+    }
+    .gambar-fasilitas { 
+        height: 150px !important; /* Paksa gambar lebih pendek */
+        object-fit: cover !important;
+    }
+    .fasilitas-card h3 { 
+        font-size: 16px !important; 
+        margin: 10px 0 5px !important; 
+    }
+    .fasilitas-card p { 
+        font-size: 13px !important; 
+        line-height: 1.4 !important;
+    }
+
+    /* 3. Harga */
+    .hg-grid, .hg-grid-2 { 
+        grid-template-columns: 1fr !important; 
+        gap: 15px !important; 
+    }
+    .hg-card { 
+        padding: 15px !important; 
+    }
+    .hg-lane-title { 
+        font-size: 18px !important; 
+    }
+    .hg-nama { 
+        font-size: 16px !important; 
+    }
+    .hg-rows li { 
+        font-size: 13px !important; 
+        padding: 8px 0 !important; 
+    }
+
+    /* 4. Game (Accordion) */
+    .game-search { 
+        font-size: 14px !important; 
+        padding: 10px !important; 
+    }
+    .game-acc-item summary { 
+        padding: 12px 15px !important; 
+        font-size: 14px !important; 
+    }
+    .game-item { 
+        font-size: 13px !important; 
+        padding: 8px 0 !important; 
+    }
+
+    /* 5. Hubungi Kami (Kontak) */
+    .kontak-grid { 
+        grid-template-columns: repeat(2, 1fr) !important; 
+        gap: 10px !important; 
+    }
+    .kontak-card { 
+        padding: 12px 8px !important; 
+        font-size: 12px !important; 
+    }
+    .kontak-card img { 
+        width: 32px !important; 
+        height: 32px !important; 
+    }
+    .kontak-card strong { 
+        font-size: 13px !important; 
+    }
+}
