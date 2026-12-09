@@ -29,7 +29,7 @@ Buka **Command Prompt / Git Bash**, lalu jalankan:
 
 ```bash
 cd C:\laragon\www
-git clone https://github.com/USERNAME/brave-gaming-space.git
+git clone https://github.com/skybrijing/brave-gaming-space.git
 cd brave-gaming-space
 ```
 
